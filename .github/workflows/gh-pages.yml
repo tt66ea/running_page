@@ -34,7 +34,7 @@ jobs:
   build_and_deploy:
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
     # The type of runner that the job will run on
     runs-on: ubuntu-latest
     permissions:
@@ -100,13 +100,25 @@ jobs:
         run: PATH_PREFIX=/$REPO_NAME pnpm build
 
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
-          # Upload dist repository
-          name: pages-artifact
+          # Upload dist repository. Per-attempt name so a re-run (including
+          # "Re-run failed jobs") cannot create duplicate artifacts, which
+          # deploy-pages rejects.
+          name: pages-artifact-${{ github.run_attempt }}
           path: './dist'
+      # deploy-pages has no retry around the artifact metadata lookup: a
+      # transient Actions API/eventual-consistency hiccup fails the whole run
+      # ("No artifacts named ... were found"). Retry once before giving up.
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
         with:
-          artifact_name: pages-artifact
+          artifact_name: pages-artifact-${{ github.run_attempt }}
+      - name: Deploy to GitHub Pages (retry)
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v5
+        with:
+          artifact_name: pages-artifact-${{ github.run_attempt }}
